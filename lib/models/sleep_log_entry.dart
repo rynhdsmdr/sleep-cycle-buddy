@@ -1,6 +1,9 @@
 // lib/models/sleep_log_entry.dart
 import 'dart:convert';
 
+/// 7h 45m
+String formatDuration(Duration d) => '${d.inHours}h ${d.inMinutes % 60}m';
+
 class SleepLogEntry {
   final String id;
   final DateTime bedtime;
@@ -25,12 +28,7 @@ class SleepLogEntry {
   /// Duration of sleep
   Duration get sleepDuration => wakeTime.difference(bedtime);
 
-  /// Formatted sleep duration
-  String get formattedDuration {
-    final hours = sleepDuration.inHours;
-    final minutes = sleepDuration.inMinutes % 60;
-    return '${hours}h ${minutes}m';
-  }
+  String get formattedDuration => formatDuration(sleepDuration);
 
   /// Estimated deep sleep (roughly 20-25% of total sleep for good quality)
   Duration get estimatedDeepSleep {
@@ -38,10 +36,7 @@ class SleepLogEntry {
     return Duration(minutes: (sleepDuration.inMinutes * factor).round());
   }
 
-  String get formattedDeepSleep {
-    final d = estimatedDeepSleep;
-    return '${d.inHours}h ${d.inMinutes % 60}m';
-  }
+  String get formattedDeepSleep => formatDuration(estimatedDeepSleep);
 
   /// Quality label based on rating
   String get qualityLabel {

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'core/constants/colors.dart';
+import 'core/theme.dart';
 import 'providers/app_state_provider.dart';
 import 'views/auth/login_page.dart';
 import 'views/shared/main_shell.dart';
@@ -23,16 +23,10 @@ class SleepCycleBuddyApp extends StatelessWidget {
     return MaterialApp(
       title: 'SleepCycle Buddy',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        scaffoldBackgroundColor: AppColors.background,
-        fontFamily: 'Sans-Serif',
-        textTheme: const TextTheme(
-          bodyLarge: TextStyle(color: AppColors.textPrimary),
-          bodyMedium: TextStyle(color: AppColors.textSecondary),
-        ),
-      ),
+      theme: appTheme,
       home: Consumer<AppStateProvider>(
         builder: (context, appState, _) {
+          if (!appState.isReady) return const Scaffold();
           return appState.isLoggedIn ? const MainShell() : const LoginPage();
         },
       ),

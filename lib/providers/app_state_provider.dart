@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/relax_sound.dart';
+import '../models/sleep_insight.dart';
 import '../models/sleep_log_entry.dart';
 import '../models/user_model.dart';
 
@@ -15,6 +18,10 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   // ───────────── AUTH ─────────────
+  /// False until the saved data is loaded.
+  bool _isReady = false;
+  bool get isReady => _isReady;
+
   bool _isLoggedIn = false;
   bool get isLoggedIn => _isLoggedIn;
 
@@ -52,6 +59,13 @@ class AppStateProvider extends ChangeNotifier {
       }
     }
 
+    final sleepStart = DateTime.tryParse(prefs.getString('sleep_start') ?? '');
+    if (sleepStart != null) _trackFrom(sleepStart);
+
+    final wakeGoal = prefs.getInt('wake_goal');
+    if (wakeGoal != null) _wakeGoal = TimeOfDay(hour: wakeGoal ~/ 60, minute: wakeGoal % 60);
+
+    _isReady = true;
     notifyListeners();
   }
 
@@ -98,7 +112,7 @@ class AppStateProvider extends ChangeNotifier {
       notifyListeners();
       return null; // success
     } catch (_) {
-      return 'Invalid email or password';
+      return 'Wrong email or password';
     }
   }
 
@@ -106,6 +120,10 @@ class AppStateProvider extends ChangeNotifier {
     _isLoggedIn = false;
     _currentUser = null;
     _currentNavIndex = 0;
+    _playing.clear();
+    for (final player in _players.values) {
+      player.pause();
+    }
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('logged_in_email');
@@ -114,45 +132,58 @@ class AppStateProvider extends ChangeNotifier {
   }
 
   // ───────────── SLEEP TRACKING ─────────────
-  bool _isSleeping = false;
-  bool get isSleeping => _isSleeping;
-
   DateTime? _sleepStartTime;
-  DateTime? get sleepStartTime => _sleepStartTime;
-
   Timer? _sleepTimer;
-  Duration _elapsedSleepTime = Duration.zero;
-  Duration get elapsedSleepTime => _elapsedSleepTime;
+
+  bool get isSleeping => _sleepStartTime != null;
 
   String get formattedElapsedTime {
-    final hours = _elapsedSleepTime.inHours;
-    final minutes = (_elapsedSleepTime.inMinutes % 60).toString().padLeft(2, '0');
-    final seconds = (_elapsedSleepTime.inSeconds % 60).toString().padLeft(2, '0');
-    return '$hours:$minutes:$seconds';
+    final start = _sleepStartTime;
+    final elapsed = start == null ? Duration.zero : DateTime.now().difference(start);
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return '${elapsed.inHours}:$minutes:$seconds';
   }
 
-  void startSleeping() {
-    _isSleeping = true;
-    _sleepStartTime = DateTime.now();
-    _elapsedSleepTime = Duration.zero;
+  void _trackFrom(DateTime start) {
+    _sleepStartTime = start;
     _sleepTimer?.cancel();
-    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _elapsedSleepTime = DateTime.now().difference(_sleepStartTime!);
-      notifyListeners();
-    });
-    notifyListeners();
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
   }
 
-  void stopSleeping() {
-    _isSleeping = false;
-    _sleepTimer?.cancel();
-    _sleepTimer = null;
+  /// The start time is stored, so tracking survives the app being closed overnight.
+  Future<void> startSleeping() async {
+    final start = DateTime.now();
+    _trackFrom(start);
     notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('sleep_start', start.toIso8601String());
+  }
+
+  /// Stops tracking and puts the tracked times in the log form.
+  /// Returns false when less than a minute was tracked.
+  bool stopSleeping() {
+    final start = _sleepStartTime;
+    if (start == null) return false;
+    final now = DateTime.now();
+    final worthLogging = now.difference(start).inMinutes > 0;
+    if (worthLogging) {
+      _bedtime = TimeOfDay.fromDateTime(start);
+      _wakeTime = TimeOfDay.fromDateTime(now);
+    }
+    _sleepStartTime = null;
+    _sleepTimer?.cancel();
+    SharedPreferences.getInstance().then((prefs) => prefs.remove('sleep_start'));
+    notifyListeners();
+    return worthLogging;
   }
 
   // ───────────── SLEEP LOG ─────────────
   List<SleepLogEntry> _sleepLogs = [];
-  List<SleepLogEntry> get sleepLogs => List.unmodifiable(_sleepLogs);
+
+  /// All entries, latest night first.
+  List<SleepLogEntry> get sleepLogs =>
+      List.of(_sleepLogs)..sort((a, b) => b.wakeTime.compareTo(a.wakeTime));
 
   // Sleep Log Form State
   TimeOfDay _bedtime = const TimeOfDay(hour: 22, minute: 30);
@@ -163,12 +194,11 @@ class AppStateProvider extends ChangeNotifier {
   TimeOfDay get wakeTime => _wakeTime;
   void setWakeTime(TimeOfDay time) { _wakeTime = time; notifyListeners(); }
 
-  int _caffeineCount = 2;
+  int _caffeineCount = 0;
   int get caffeineCount => _caffeineCount;
-  void incrementCaffeine() { _caffeineCount++; notifyListeners(); }
-  void decrementCaffeine() { if (_caffeineCount > 0) _caffeineCount--; notifyListeners(); }
+  void setCaffeineCount(int cups) { _caffeineCount = cups; notifyListeners(); }
 
-  bool _limitedScreenTime = true;
+  bool _limitedScreenTime = false;
   bool get limitedScreenTime => _limitedScreenTime;
   void toggleScreenTime(bool value) { _limitedScreenTime = value; notifyListeners(); }
 
@@ -176,234 +206,198 @@ class AppStateProvider extends ChangeNotifier {
   int get selectedSleepRating => _selectedSleepRating;
   void setSleepRating(int rating) { _selectedSleepRating = rating; notifyListeners(); }
 
-  int _physicalActivityMinutes = 45;
+  int _physicalActivityMinutes = 0;
   int get physicalActivityMinutes => _physicalActivityMinutes;
   void setPhysicalActivityMinutes(int mins) { _physicalActivityMinutes = mins; notifyListeners(); }
 
-  /// Save a sleep log entry
-  Future<void> saveSleepLog() async {
+  /// The most recent night that fits the times in the form.
+  ({DateTime bed, DateTime wake}) get formNight {
     final now = DateTime.now();
-    // Construct bedtime and wake time as DateTimes
-    DateTime bedDt = DateTime(now.year, now.month, now.day, _bedtime.hour, _bedtime.minute);
-    DateTime wakeDt = DateTime(now.year, now.month, now.day, _wakeTime.hour, _wakeTime.minute);
+    DateTime at(DateTime day, TimeOfDay t, [int daysBack = 0]) =>
+        DateTime(day.year, day.month, day.day - daysBack, t.hour, t.minute);
 
-    // If wake time is before bedtime, bedtime was yesterday
-    if (wakeDt.isBefore(bedDt) || wakeDt.isAtSameMomentAs(bedDt)) {
-      bedDt = bedDt.subtract(const Duration(days: 1));
+    var wake = at(now, _wakeTime);
+    if (wake.isAfter(now)) wake = at(now, _wakeTime, 1);
+    var bed = at(wake, _bedtime);
+    if (!bed.isBefore(wake)) bed = at(wake, _bedtime, 1);
+    return (bed: bed, wake: wake);
+  }
+
+  /// Save a sleep log entry. Returns an error message, or null on success.
+  Future<String?> saveSleepLog() async {
+    final now = DateTime.now();
+    final night = formNight;
+    final overlaps = _sleepLogs.any(
+      (e) => night.bed.isBefore(e.wakeTime) && night.wake.isAfter(e.bedtime),
+    );
+    if (overlaps) {
+      return 'You already logged sleep at these times. Change the times, or delete the earlier log.';
     }
 
-    // If sleep tracking was active, use actual times
-    if (_sleepStartTime != null && _elapsedSleepTime.inMinutes > 0) {
-      bedDt = _sleepStartTime!;
-      wakeDt = bedDt.add(_elapsedSleepTime);
-    }
-
-    final entry = SleepLogEntry(
+    _sleepLogs.add(SleepLogEntry(
       id: '${now.millisecondsSinceEpoch}',
-      bedtime: bedDt,
-      wakeTime: wakeDt,
+      bedtime: night.bed,
+      wakeTime: night.wake,
       sleepRating: _selectedSleepRating,
       caffeineCount: _caffeineCount,
       limitedScreenTime: _limitedScreenTime,
       physicalActivityMinutes: _physicalActivityMinutes,
       createdAt: now,
-    );
-
-    _sleepLogs.add(entry);
-
-    // Persist
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('sleep_logs', SleepLogEntry.encodeList(_sleepLogs));
-
-    // Reset sleep tracking
-    _isSleeping = false;
-    _sleepTimer?.cancel();
-    _sleepTimer = null;
-    _sleepStartTime = null;
-    _elapsedSleepTime = Duration.zero;
-
+    ));
     notifyListeners();
+    await _persistLogs();
+    return null;
   }
-
-  /// Get the last night's entry
-  SleepLogEntry? get lastNightEntry {
-    if (_sleepLogs.isEmpty) return null;
-    final sorted = List<SleepLogEntry>.from(_sleepLogs)
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return sorted.first;
-  }
-
-  /// Get last 7 days of sleep data for chart
-  List<SleepLogEntry> get weeklyLogs {
-    final now = DateTime.now();
-    final weekAgo = now.subtract(const Duration(days: 7));
-    return _sleepLogs
-        .where((e) => e.createdAt.isAfter(weekAgo))
-        .toList()
-      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-  }
-
-  /// Average sleep hours for the week
-  double get weeklyAverageSleepHours {
-    final logs = weeklyLogs;
-    if (logs.isEmpty) return 0;
-    final total = logs.fold<int>(0, (sum, e) => sum + e.sleepDuration.inMinutes);
-    return total / logs.length / 60.0;
-  }
-
-  /// Average sleep score for the week
-  double get weeklyAverageSleepScore {
-    final logs = weeklyLogs;
-    if (logs.isEmpty) return 0;
-    final total = logs.fold<double>(0, (sum, e) => sum + e.sleepScore);
-    return total / logs.length;
-  }
-
-  /// Get chart data points (hours slept per day, last 7 days)
-  List<MapEntry<DateTime, double>> get weeklyChartData {
-    final now = DateTime.now();
-    final result = <MapEntry<DateTime, double>>[];
-
-    for (int i = 6; i >= 0; i--) {
-      final day = DateTime(now.year, now.month, now.day).subtract(Duration(days: i));
-      final dayLogs = _sleepLogs.where((e) {
-        final logDay = DateTime(e.createdAt.year, e.createdAt.month, e.createdAt.day);
-        return logDay.isAtSameMomentAs(day);
-      }).toList();
-
-      double hours = 0;
-      if (dayLogs.isNotEmpty) {
-        hours = dayLogs.fold<int>(0, (sum, e) => sum + e.sleepDuration.inMinutes) / 60.0;
-      }
-      result.add(MapEntry(day, hours));
-    }
-
-    return result;
-  }
-
-  // ───────────── INSIGHTS ─────────────
-
-  /// Caffeine impact insight
-  String get caffeineInsightStatus {
-    final logs = weeklyLogs;
-    if (logs.isEmpty) return 'No data';
-    final avgCaffeine = logs.fold<int>(0, (sum, e) => sum + e.caffeineCount) / logs.length;
-    if (avgCaffeine > 3) return '-20% Quality';
-    if (avgCaffeine > 2) return '-15% Quality';
-    if (avgCaffeine > 1) return '-5% Quality';
-    return '+5% Quality';
-  }
-
-  String get caffeineInsightDesc {
-    final logs = weeklyLogs;
-    if (logs.isEmpty) return 'Start logging to see caffeine impact.';
-    final avgCaffeine = logs.fold<int>(0, (sum, e) => sum + e.caffeineCount) / logs.length;
-    if (avgCaffeine > 3) return 'High caffeine intake detected. Consider reducing to under 2 cups.';
-    if (avgCaffeine > 2) return 'Caffeine after 4 PM reduces deep sleep cycles.';
-    if (avgCaffeine > 1) return 'Moderate caffeine level. Try cutting back after noon.';
-    return 'Great caffeine control! Your deep sleep benefits.';
-  }
-
-  /// Screen time insight
-  String get screenTimeInsightStatus {
-    final logs = weeklyLogs;
-    if (logs.isEmpty) return 'No data';
-    final limited = logs.where((e) => e.limitedScreenTime).length;
-    final pct = (limited / logs.length * 100).round();
-    return '$pct% Compliance';
-  }
-
-  String get screenTimeInsightDesc {
-    final logs = weeklyLogs;
-    if (logs.isEmpty) return 'Start logging to see screen time impact.';
-    final limited = logs.where((e) => e.limitedScreenTime).length;
-    final pct = limited / logs.length;
-    if (pct >= 0.8) return 'Excellent screen time management. Your REM cycles are improving.';
-    if (pct >= 0.5) return 'Consistent screen limiting helps. Aim for every night.';
-    return 'Reducing screen time before bed could significantly improve sleep quality.';
-  }
-
-  /// Sleep duration insight
-  String get durationInsightStatus {
-    if (weeklyLogs.isEmpty) return 'No data';
-    final avg = weeklyAverageSleepHours;
-    return '${avg.toStringAsFixed(1)}h Avg';
-  }
-
-  String get durationInsightDesc {
-    if (weeklyLogs.isEmpty) return 'Start logging to see duration insights.';
-    final avg = weeklyAverageSleepHours;
-    if (avg >= 7 && avg <= 9) return 'Perfect! You\'re within the optimal 7-9 hour range.';
-    if (avg >= 6) return 'Close to optimal. Try adding 30 more minutes for better recovery.';
-    return 'Below recommended hours. Aim for at least 7 hours each night.';
-  }
-
-  /// Dynamic recommendations based on data
-  List<Map<String, String>> get dynamicRecommendations {
-    final recs = <Map<String, String>>[];
-    final logs = weeklyLogs;
-
-    if (logs.isEmpty) {
-      return [
-        {'duration': '15 Min', 'title': 'Physical Reading', 'desc': 'Neutralizes dopamine, avoid blue light.'},
-        {'duration': '10 Min', 'title': 'Warm Shower', 'desc': 'Signals your body it\'s time for rest.'},
-        {'duration': '20 Min', 'title': 'Breathwork', 'desc': 'Guided 4-7-8 deep relaxation.'},
-      ];
-    }
-
-    final avgCaffeine = logs.fold<int>(0, (sum, e) => sum + e.caffeineCount) / logs.length;
-    final limitedPct = logs.where((e) => e.limitedScreenTime).length / logs.length;
-    final avgHours = weeklyAverageSleepHours;
-    final avgScore = weeklyAverageSleepScore;
-
-    if (avgCaffeine > 2) {
-      recs.add({'duration': '🚫 All Day', 'title': 'Cut Caffeine After 2 PM', 'desc': 'Your avg ${avgCaffeine.toStringAsFixed(1)} cups/day affects deep sleep.'});
-    }
-
-    if (limitedPct < 0.7) {
-      recs.add({'duration': '30 Min', 'title': 'Screen-Free Wind Down', 'desc': 'Try reading or journaling before bed instead.'});
-    }
-
-    if (avgHours < 7) {
-      recs.add({'duration': '⏰ Nightly', 'title': 'Earlier Bedtime', 'desc': 'Move bedtime 30 min earlier to reach 7+ hours.'});
-    }
-
-    recs.add({'duration': '15 Min', 'title': 'Physical Reading', 'desc': 'Neutralizes dopamine, avoid blue light.'});
-
-    if (avgScore < 70) {
-      recs.add({'duration': '10 Min', 'title': 'Warm Shower', 'desc': 'Signals your body it\'s time for rest.'});
-    }
-
-    recs.add({'duration': '20 Min', 'title': 'Breathwork', 'desc': 'Guided 4-7-8 deep relaxation.'});
-
-    return recs;
-  }
-
-  // ───────────── RELAX AUDIO ─────────────
-  double _rainVolume = 0.6;
-  double get rainVolume => _rainVolume;
-  void setRainVolume(double vol) { _rainVolume = vol; notifyListeners(); }
-
-  bool _isRainPlaying = true;
-  bool get isRainPlaying => _isRainPlaying;
-  void toggleRainPlay() { _isRainPlaying = !_isRainPlaying; notifyListeners(); }
-
-  // ───────────── NOTIFICATIONS ─────────────
-  bool _notificationEnabled = true;
-  bool get notificationEnabled => _notificationEnabled;
-  void toggleNotifications(bool val) { _notificationEnabled = val; notifyListeners(); }
 
   /// Delete a sleep log entry
   Future<void> deleteSleepLog(String id) async {
     _sleepLogs.removeWhere((e) => e.id == id);
+    notifyListeners();
+    await _persistLogs();
+  }
+
+  Future<void> _persistLogs() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('sleep_logs', SleepLogEntry.encodeList(_sleepLogs));
+  }
+
+  // ───────────── LAST 7 DAYS ─────────────
+
+  /// The last 7 days, oldest first, each with the sleep that ended on that day.
+  List<({DateTime day, List<SleepLogEntry> logs})> get week {
+    final now = DateTime.now();
+    return List.generate(7, (i) {
+      final day = DateTime(now.year, now.month, now.day - 6 + i);
+      return (day: day, logs: _sleepLogs.where((e) => DateUtils.isSameDay(e.wakeTime, day)).toList());
+    });
+  }
+
+  List<SleepLogEntry> get weeklyLogs => week.expand((d) => d.logs).toList();
+
+  double _weeklyAverage(num Function(SleepLogEntry) value) {
+    final logs = weeklyLogs;
+    if (logs.isEmpty) return 0;
+    return logs.fold<double>(0, (sum, e) => sum + value(e)) / logs.length;
+  }
+
+  Duration get weeklyAverageSleep =>
+      Duration(minutes: _weeklyAverage((e) => e.sleepDuration.inMinutes).round());
+
+  double get weeklyAverageSleepScore => _weeklyAverage((e) => e.sleepScore);
+
+  // ───────────── INSIGHTS ─────────────
+
+  List<SleepInsight> get insights {
+    final logs = weeklyLogs;
+    if (logs.isEmpty) return const [];
+
+    final sleep = weeklyAverageSleep;
+    final (sleepLevel, sleepAdvice) = switch (sleep.inMinutes) {
+      < 6 * 60 => (InsightLevel.poor, 'Well below the recommended 7 to 9 hours.'),
+      < 7 * 60 => (InsightLevel.fair, 'A little short. Going to bed 30 minutes earlier would help.'),
+      <= 9 * 60 => (InsightLevel.good, 'Within the recommended 7 to 9 hours.'),
+      _ => (InsightLevel.fair, 'Longer than the recommended 7 to 9 hours.'),
+    };
+
+    final cups = _weeklyAverage((e) => e.caffeineCount);
+    final (cupsLevel, cupsAdvice) = switch (cups) {
+      <= 1 => (InsightLevel.good, 'Low enough that it should rarely disturb your sleep.'),
+      <= 2 => (InsightLevel.fair, 'Moderate. Try to have the last cup before noon.'),
+      _ => (InsightLevel.poor, 'High. Caffeine late in the day makes sleep lighter.'),
+    };
+
+    final limited = logs.where((e) => e.limitedScreenTime).length;
+    final (screenLevel, screenAdvice) = switch (limited / logs.length) {
+      >= 0.8 => (InsightLevel.good, 'You put screens away before bed on most nights.'),
+      >= 0.5 => (InsightLevel.fair, 'A good start. Aim for every night.'),
+      _ => (InsightLevel.poor, 'Screens before bed can make it harder to fall asleep.'),
+    };
+
+    return [
+      SleepInsight(title: 'Sleep duration', value: formatDuration(sleep), advice: sleepAdvice, level: sleepLevel),
+      SleepInsight(title: 'Caffeine', value: '${cups.toStringAsFixed(1)} cups a day', advice: cupsAdvice, level: cupsLevel),
+      SleepInsight(title: 'Limited screen time', value: '$limited of ${logs.length} nights', advice: screenAdvice, level: screenLevel),
+    ];
+  }
+
+  /// Recommendations based on the last 7 days
+  List<Recommendation> get recommendations {
+    final hasLogs = weeklyLogs.isNotEmpty;
+    final limitedShare = _weeklyAverage((e) => e.limitedScreenTime ? 1 : 0);
+    return [
+      if (_weeklyAverage((e) => e.caffeineCount) > 2)
+        const Recommendation('Skip caffeine after 2 PM', 'It stays in your body for hours.'),
+      if (hasLogs && limitedShare < 0.7)
+        const Recommendation('Put screens away', '30 minutes before bed.'),
+      if (hasLogs && weeklyAverageSleep.inHours < 7)
+        const Recommendation('Go to bed earlier', 'Start with 30 minutes.'),
+      const Recommendation('Read a paper book', '15 minutes in dim light.'),
+      if (weeklyAverageSleepScore < 70)
+        const Recommendation('Take a warm shower', '10 minutes, about an hour before bed.'),
+      const Recommendation('Breathe slowly', 'In for 4 seconds, hold for 7, out for 8.'),
+    ];
+  }
+
+  // ───────────── RELAX ─────────────
+  TimeOfDay _wakeGoal = const TimeOfDay(hour: 6, minute: 30);
+  TimeOfDay get wakeGoal => _wakeGoal;
+
+  Future<void> setWakeGoal(TimeOfDay time) async {
+    _wakeGoal = time;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('wake_goal', time.hour * 60 + time.minute);
+  }
+
+  final Map<RelaxSound, AudioPlayer> _players = {};
+  final Set<RelaxSound> _playing = {};
+  final Map<RelaxSound, double> _volumes = {};
+
+  bool isPlaying(RelaxSound sound) => _playing.contains(sound);
+  double volumeOf(RelaxSound sound) => _volumes[sound] ?? 0.6;
+
+  /// Returns false when the sound could not be played.
+  Future<bool> toggleSound(RelaxSound sound) async {
+    if (_playing.remove(sound)) {
+      notifyListeners();
+      await _players[sound]?.pause();
+      return true;
+    }
+    _playing.add(sound);
+    notifyListeners();
+    try {
+      var player = _players[sound];
+      if (player == null) {
+        player = _players[sound] = AudioPlayer();
+        // Lets rain and ocean play together.
+        await player.setAudioContext(
+          AudioContextConfig(focus: AudioContextConfigFocus.mixWithOthers).build(),
+        );
+        await player.setReleaseMode(ReleaseMode.loop);
+      }
+      await player.play(AssetSource(sound.asset), volume: volumeOf(sound));
+      // Paused again while it was still loading.
+      if (!_playing.contains(sound)) await player.pause();
+      return true;
+    } catch (_) {
+      _playing.remove(sound);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void setVolume(RelaxSound sound, double volume) {
+    _volumes[sound] = volume;
+    _players[sound]?.setVolume(volume);
     notifyListeners();
   }
 
   @override
   void dispose() {
     _sleepTimer?.cancel();
+    for (final player in _players.values) {
+      player.dispose();
+    }
     super.dispose();
   }
 }

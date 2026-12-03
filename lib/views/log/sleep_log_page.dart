@@ -1,388 +1,252 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/colors.dart';
+import '../../models/sleep_log_entry.dart';
 import '../../providers/app_state_provider.dart';
+import '../shared/widgets.dart';
 
-class SleepLogPage extends StatelessWidget {
+class SleepLogPage extends StatefulWidget {
   const SleepLogPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final appState = Provider.of<AppStateProvider>(context);
-    final greeting = _getGreeting();
+  State<SleepLogPage> createState() => _SleepLogPageState();
+}
 
-    return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+class _SleepLogPageState extends State<SleepLogPage> {
+  static const _collapsedCount = 5;
+  bool _showAll = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final appState = context.watch<AppStateProvider>();
+    final logs = appState.sleepLogs;
+
+    return PageBody(
+      title: 'Log your sleep',
+      children: [
+        _buildTimes(context, appState),
+        const SectionTitle('How did you sleep?'),
+        _buildRating(context, appState),
+        const SectionTitle('The day before'),
+        _buildHabits(context, appState),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: () => _handleSave(appState), child: const Text('Save')),
+        if (logs.isNotEmpty) ...[
+          const SectionTitle('Earlier nights'),
+          CardList(
             children: [
-              Text('$greeting, ${appState.userName}', style: const TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 24),
-              const Text('Rest Schedule', style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(child: _buildTimeCard(context, appState, 'Bedtime', appState.bedtime, true)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _buildTimeCard(context, appState, 'Wake Time', appState.wakeTime, false)),
-                ],
-              ),
-              if (appState.isSleeping) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.accentGold.withAlpha(20),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.accentGold.withAlpha(60)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.nightlight_round, color: AppColors.accentGold, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Tracking active: ${appState.formattedElapsedTime}',
-                          style: const TextStyle(color: AppColors.accentGold, fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 24),
-              const Text('How did you sleep?', style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: List.generate(5, (index) {
-                  final emojis = ['😢', '😐', '🙂', '😀', '🤩'];
-                  final labels = ['Poor', 'Fair', 'Good', 'Great', 'Best'];
-                  bool isSelected = appState.selectedSleepRating == index;
-                  return GestureDetector(
-                    onTap: () => appState.setSleepRating(index),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: isSelected ? AppColors.accentGold.withAlpha(30) : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: isSelected ? AppColors.accentGold : Colors.transparent,
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(emojis[index], style: TextStyle(fontSize: 28, color: Colors.white.withAlpha(isSelected ? 255 : 100))),
-                          const SizedBox(height: 4),
-                          Text(labels[index], style: TextStyle(color: isSelected ? AppColors.accentGold : AppColors.textSecondary, fontSize: 11, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 24),
-              const Text('Daily Influencers', style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: AppColors.cardBg, borderRadius: BorderRadius.circular(16)),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('☕ Caffeine', style: TextStyle(color: AppColors.textPrimary)),
-                        Row(
-                          children: [
-                            _buildCircleButton(Icons.remove, () => appState.decrementCaffeine()),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              child: Text('${appState.caffeineCount}', style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
-                            ),
-                            _buildCircleButton(Icons.add, () => appState.incrementCaffeine()),
-                          ],
-                        )
-                      ],
-                    ),
-                    const Divider(color: AppColors.dividerColor),
-                    Material(
-                      color: Colors.transparent,
-                      child: SwitchListTile(
-                        title: const Text('📱 Limited Screen Time', style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
-                        value: appState.limitedScreenTime,
-                        activeThumbColor: AppColors.accentGold,
-                        activeTrackColor: AppColors.accentGold.withAlpha(80),
-                        onChanged: (val) => appState.toggleScreenTime(val),
-                      ),
-                    ),
-                    const Divider(color: AppColors.dividerColor),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('🏃 Physical Activity', style: TextStyle(color: AppColors.textPrimary)),
-                        GestureDetector(
-                          onTap: () => _showActivityPicker(context, appState),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.background,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text('${appState.physicalActivityMinutes} m', style: const TextStyle(color: AppColors.accentGold, fontWeight: FontWeight.bold)),
-                          ),
-                        ),
-                      ],
-                    )
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-              // Recent sleep logs
-              if (appState.sleepLogs.isNotEmpty) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Recent Logs', style: TextStyle(color: AppColors.textPrimary, fontSize: 14)),
-                    Text('${appState.sleepLogs.length} entries', style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...appState.sleepLogs.reversed.take(5).map((entry) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: AppColors.cardBg, borderRadius: BorderRadius.circular(12)),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.nights_stay, color: AppColors.accentGold, size: 20),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(entry.formattedDuration, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold)),
-                              Text(entry.qualityLabel, style: const TextStyle(color: AppColors.textSecondary, fontSize: 11)),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          _formatDate(entry.createdAt),
-                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
-                        ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () => _confirmDelete(context, appState, entry.id),
-                          child: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 18),
-                        ),
-                      ],
-                    ),
-                  ),
-                )),
-              ],
-              const SizedBox(height: 16),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accentGold,
-                  foregroundColor: AppColors.background,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                ),
-                onPressed: () => _handleSave(context, appState),
-                child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
-              )
+              for (final entry in _showAll ? logs : logs.take(_collapsedCount)) _buildEntry(context, appState, entry),
             ],
           ),
-        ),
+          if (logs.length > _collapsedCount)
+            TextButton(
+              onPressed: () => setState(() => _showAll = !_showAll),
+              child: Text(_showAll ? 'Show fewer' : 'Show all ${logs.length}'),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTimes(BuildContext context, AppStateProvider appState) {
+    final text = Theme.of(context).textTheme;
+    final night = appState.formNight;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: _buildTime(context, 'Went to bed', appState.bedtime, appState.setBedtime)),
+              Expanded(child: _buildTime(context, 'Woke up', appState.wakeTime, appState.setWakeTime)),
+            ],
+          ),
+          const Divider(indent: 20, endIndent: 20),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            child: Text(
+              '${formatDuration(night.wake.difference(night.bed))} of sleep, woke up ${_formatDay(night.wake).toLowerCase()}',
+              style: text.bodyMedium,
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  String _getGreeting() {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  }
-
-  String _formatDate(DateTime dt) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final logDay = DateTime(dt.year, dt.month, dt.day);
-    final diff = today.difference(logDay).inDays;
-
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Yesterday';
-    return '${dt.day}/${dt.month}';
-  }
-
-  Widget _buildTimeCard(BuildContext context, AppStateProvider appState, String title, TimeOfDay time, bool isBedtime) {
-    final formattedTime = '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')} ${time.period == DayPeriod.am ? 'AM' : 'PM'}';
-
-    return GestureDetector(
+  Widget _buildTime(BuildContext context, String label, TimeOfDay time, ValueChanged<TimeOfDay> onPicked) {
+    final text = Theme.of(context).textTheme;
+    return InkWell(
       onTap: () async {
-        final picked = await showTimePicker(
-          context: context,
-          initialTime: time,
-          builder: (context, child) {
-            return Theme(
-              data: ThemeData.dark().copyWith(
-                colorScheme: const ColorScheme.dark(
-                  primary: AppColors.accentGold,
-                  surface: AppColors.cardBg,
-                ),
-              ),
-              child: child!,
-            );
-          },
-        );
-        if (picked != null) {
-          if (isBedtime) {
-            appState.setBedtime(picked);
-          } else {
-            appState.setWakeTime(picked);
-          }
-        }
+        final picked = await showTimePicker(context: context, initialTime: time, helpText: label);
+        if (picked != null) onPicked(picked);
       },
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: AppColors.cardBg, borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(title, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
-                const Icon(Icons.edit, color: AppColors.textSecondary, size: 14),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(formattedTime, style: const TextStyle(color: AppColors.textPrimary, fontSize: 18, fontWeight: FontWeight.bold)),
+            Text(label, style: text.bodyMedium),
+            FittedBox(fit: BoxFit.scaleDown, child: Text(time.format(context), style: text.headlineMedium)),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildCircleButton(IconData icon, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: AppColors.background,
-          shape: BoxShape.circle,
-          border: Border.all(color: AppColors.dividerColor),
-        ),
-        child: Icon(icon, color: Colors.white, size: 16),
+  Widget _buildRating(BuildContext context, AppStateProvider appState) {
+    const ratings = [
+      (Icons.sentiment_dissatisfied, 'Poor'),
+      (Icons.sentiment_neutral, 'Fair'),
+      (Icons.sentiment_satisfied, 'Good'),
+      (Icons.sentiment_satisfied_alt, 'Great'),
+      (Icons.sentiment_very_satisfied, 'Best'),
+    ];
+    return AppCard(
+      padding: const EdgeInsets.all(6),
+      child: Row(
+        children: [
+          for (final (i, (icon, label)) in ratings.indexed)
+            Expanded(child: _buildRatingOption(appState, i, icon, label)),
+        ],
       ),
     );
   }
 
-  void _showActivityPicker(BuildContext context, AppStateProvider appState) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.cardBg,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        int selectedMins = appState.physicalActivityMinutes;
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            return Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Physical Activity Duration', style: TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 16),
-                  Slider(
-                    value: selectedMins.toDouble(),
-                    min: 0,
-                    max: 180,
-                    divisions: 36,
-                    activeColor: AppColors.accentGold,
-                    label: '$selectedMins min',
-                    onChanged: (val) {
-                      setModalState(() => selectedMins = val.round());
-                    },
-                  ),
-                  Text('$selectedMins minutes', style: const TextStyle(color: AppColors.accentGold, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accentGold,
-                      foregroundColor: AppColors.background,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                    ),
-                    onPressed: () {
-                      appState.setPhysicalActivityMinutes(selectedMins);
-                      Navigator.pop(context);
-                    },
-                    child: const Text('Confirm'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  Future<void> _handleSave(BuildContext context, AppStateProvider appState) async {
-    await appState.saveSleepLog();
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('✅ Sleep log saved successfully!'),
-          backgroundColor: Colors.green.shade700,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          margin: const EdgeInsets.all(16),
-        ),
-      );
-    }
-  }
-
-  void _confirmDelete(BuildContext context, AppStateProvider appState, String id) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.cardBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Delete Log', style: TextStyle(color: AppColors.textPrimary)),
-        content: const Text('Are you sure you want to delete this sleep log entry?', style: TextStyle(color: AppColors.textSecondary)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+  Widget _buildRatingOption(AppStateProvider appState, int rating, IconData icon, String label) {
+    final selected = appState.selectedSleepRating == rating;
+    final color = selected ? AppColors.background : AppColors.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? AppColors.accentGold : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => appState.setSleepRating(rating),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              children: [
+                Icon(icon, size: 30, color: color),
+                const SizedBox(height: 4),
+                Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: color)),
+              ],
+            ),
           ),
-          TextButton(
-            onPressed: () {
-              appState.deleteSleepLog(id);
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: const Text('Sleep log deleted'),
-                  backgroundColor: AppColors.cardBg,
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  margin: const EdgeInsets.all(16),
-                ),
-              );
-            },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHabits(BuildContext context, AppStateProvider appState) {
+    final text = Theme.of(context).textTheme;
+    return CardList(
+      children: [
+        _buildStepper(
+          context,
+          label: 'Cups of coffee or tea',
+          value: appState.caffeineCount,
+          step: 1,
+          max: 20,
+          onChanged: appState.setCaffeineCount,
+        ),
+        _buildStepper(
+          context,
+          label: 'Minutes of exercise',
+          value: appState.physicalActivityMinutes,
+          step: 15,
+          max: 300,
+          onChanged: appState.setPhysicalActivityMinutes,
+        ),
+        SwitchListTile(
+          contentPadding: const EdgeInsets.only(left: 20, right: 16),
+          title: Text('Limited screen time before bed', style: text.bodyLarge),
+          value: appState.limitedScreenTime,
+          onChanged: appState.toggleScreenTime,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStepper(
+    BuildContext context, {
+    required String label,
+    required int value,
+    required int step,
+    required int max,
+    required ValueChanged<int> onChanged,
+  }) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: text.bodyLarge)),
+          IconButton(
+            tooltip: 'Less: $label',
+            icon: const Icon(Icons.remove),
+            onPressed: value > 0 ? () => onChanged(value - step) : null,
+          ),
+          SizedBox(width: 36, child: Text('$value', style: text.titleMedium, textAlign: TextAlign.center)),
+          IconButton(
+            tooltip: 'More: $label',
+            icon: const Icon(Icons.add),
+            onPressed: value < max ? () => onChanged(value + step) : null,
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildEntry(BuildContext context, AppStateProvider appState, SleepLogEntry entry) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 8, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_formatDay(entry.wakeTime), style: text.bodyLarge),
+                Text(entry.qualityLabel, style: text.bodyMedium),
+              ],
+            ),
+          ),
+          Text(entry.formattedDuration, style: text.titleMedium),
+          IconButton(
+            tooltip: 'Delete',
+            icon: const Icon(Icons.delete_outline, color: AppColors.textSecondary),
+            onPressed: () => _handleDelete(appState, entry),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDay(DateTime time) {
+    final now = DateTime.now();
+    if (DateUtils.isSameDay(time, now)) return 'Today';
+    if (DateUtils.isSameDay(time, DateTime(now.year, now.month, now.day - 1))) return 'Yesterday';
+    return DateFormat('EEE, d MMM').format(time);
+  }
+
+  Future<void> _handleSave(AppStateProvider appState) async {
+    final error = await appState.saveSleepLog();
+    if (mounted) showMessage(context, error ?? 'Sleep saved');
+  }
+
+  Future<void> _handleDelete(AppStateProvider appState, SleepLogEntry entry) async {
+    final confirmed = await confirm(
+      context,
+      title: 'Delete this night?',
+      message: '${_formatDay(entry.wakeTime)}, ${entry.formattedDuration}',
+      action: 'Delete',
+    );
+    if (confirmed) await appState.deleteSleepLog(entry.id);
   }
 }

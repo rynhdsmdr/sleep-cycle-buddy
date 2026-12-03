@@ -1,11 +1,11 @@
 {
-    "name": "uasgemini",
-    "short_name": "uasgemini",
+    "name": "SleepCycle Buddy",
+    "short_name": "SleepCycle Buddy",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#111322",
+    "theme_color": "#111322",
+    "description": "Log your sleep and see your week at a glance.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
